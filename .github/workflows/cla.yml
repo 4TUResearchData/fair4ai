@@ -1,0 +1,49 @@
+name: CLA
+
+# Enforces acceptance of the Contributor License Agreement (CLA.md):
+# every commit in a pull request must be signed off (DCO) AND carry a
+# GitHub-Verified signature. See CONTRIBUTING.md.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check:
+    name: Sign-off + verified signature
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check every commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          errors="$(gh api --paginate "repos/$REPO/pulls/$PR/commits" --jq '
+            .[]
+            | (.sha[0:8]) as $sha
+            | (.commit.author.email // "" | ascii_downcase) as $email
+            | (.commit.message | ascii_downcase) as $msg
+            | [ (if (.commit.verification.verified | not)
+                   then "✗ \($sha): signature is not Verified" else empty end),
+                (if ($msg | contains("signed-off-by:")) and ($msg | contains("<\($email)>"))
+                   then empty else "✗ \($sha): no Signed-off-by matching <\($email)>" end) ]
+            | .[]')"
+
+          if [ -n "$errors" ]; then
+            echo "$errors"
+            echo ""
+            echo "Every commit must be signed off AND carry a Verified signature."
+            echo "See CLA.md and CONTRIBUTING.md. To fix your branch:"
+            echo "  git config commit.gpgsign true          # sign your commits"
+            echo "  git rebase --signoff --exec 'git commit --amend --no-edit -S' HEAD~<n>"
+            echo "  git push --force-with-lease"
+            exit 1
+          fi
+          echo "✓ All commits are signed off and verified."
